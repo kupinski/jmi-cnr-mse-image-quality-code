@@ -210,12 +210,19 @@ def equal_cnr_area():
 
     labels = [case[0] for case in cases]
     relative_dprime = [case[2] / cases[0][2] for case in cases]
-    plot_ax.bar(labels, relative_dprime, color=["#9fb7d7", "#8bbfa8", "#d9b875"], edgecolor="#333333", linewidth=0.8)
+    bars = plot_ax.bar(
+        labels,
+        relative_dprime,
+        color=["#9fb7d7", "#8bbfa8", "#d9b875"],
+        edgecolor="#333333",
+        linewidth=0.8,
+    )
+    for bar, hatch in zip(bars, ["", "//", "\\\\"]):
+        bar.set_hatch(hatch)
     for x, val in enumerate(relative_dprime):
         plot_ax.text(x, val + 0.45, f"{val:.1f}x", ha="center", va="bottom", fontsize=9)
     plot_ax.set_title("white-noise\nrelative $d'$", fontsize=10, pad=8)
     plot_ax.set_ylim(0, max(relative_dprime) * 1.25)
-    plot_ax.grid(axis="y", alpha=0.25)
     plot_ax.spines["top"].set_visible(False)
     plot_ax.spines["right"].set_visible(False)
     plot_ax.tick_params(axis="x", labelsize=9)
@@ -345,7 +352,12 @@ def covariance_dprime_plot():
     cnr = rows[0]["cnr"]
 
     fig, ax = plt.subplots(figsize=(7.2, 4.2))
-    for clutter_fraction in clutter_fractions:
+    styles = [
+        {"marker": "o", "linestyle": "-", "color": "#1f77b4"},
+        {"marker": "s", "linestyle": "--", "color": "#d62728"},
+        {"marker": "^", "linestyle": "-.", "color": "#2ca02c"},
+    ]
+    for idx, clutter_fraction in enumerate(clutter_fractions):
         vals = [
             next(
                 row["dprime_npw"]
@@ -354,13 +366,19 @@ def covariance_dprime_plot():
             )
             for corr_length in corr_lengths
         ]
-        ax.plot(corr_lengths, vals, marker="o", linewidth=2, label=rf"$a={clutter_fraction:g}$")
+        ax.plot(
+            corr_lengths,
+            vals,
+            linewidth=2,
+            markersize=5.5,
+            label=rf"$a={clutter_fraction:g}$",
+            **styles[idx % len(styles)],
+        )
 
     ax.axhline(cnr, color="#555555", linestyle="--", linewidth=1.4, label=rf"nominal peak CNR = {cnr:.2f}")
     ax.set_xlabel("Noise correlation length (pixels)")
     ax.set_ylabel(r"$d'_{\mathrm{NPW}}$")
     ax.set_title("Fixed nominal CNR, changing matched-filter detectability")
-    ax.grid(True, alpha=0.28)
     ax.legend(frameon=False, fontsize=9)
     ax.set_ylim(bottom=0)
     save(fig, "fixed_cnr_dprime_plot.png")
