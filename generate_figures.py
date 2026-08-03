@@ -390,28 +390,73 @@ def structured_backgrounds():
 
 def equal_mse_reconstructions():
     n = 128
+    rng = np.random.default_rng(20260518)
     signal = disk(n, 4.3, center=(54, 65)).astype(float) * 0.12
-    background = gaussian_filter(RNG.normal(0, 1, (n, n)), 9)
-    background += 0.55 * gaussian_filter(RNG.normal(0, 1, (n, n)), 3)
-    background = 0.48 + 0.17 * (background - background.mean()) / background.std()
+    signal_region = disk(n, 4.3, center=(54, 65))
+    background_ring = disk(n, 12, center=(54, 65)) & ~disk(n, 6, center=(54, 65))
+
+    def structured_background(local_rng):
+        background = gaussian_filter(local_rng.normal(0, 1, (n, n)), 9)
+        background += 0.55 * gaussian_filter(local_rng.normal(0, 1, (n, n)), 3)
+        return 0.48 + 0.17 * (background - background.mean()) / background.std()
+
+    background = structured_background(rng)
     truth = np.clip(background + signal, 0.08, 0.92)
     target_rmse = 0.070
 
-    def matched_mse(candidate):
-        err = candidate - truth
+    def match_to_rmse(reference, candidate):
+        err = candidate - reference
         err = err - err.mean()
         rms = np.sqrt(np.mean(err**2))
         if rms == 0:
-            return truth.copy()
-        return truth + err * (target_rmse / rms)
+            return reference.copy()
+        return reference + err * (target_rmse / rms)
 
-    white = matched_mse(truth + RNG.normal(0, 1, truth.shape))
-    blurred = matched_mse(gaussian_filter(truth, 2.0))
-    texture = gaussian_filter(RNG.normal(0, 1, truth.shape), 4.5)
-    texture = matched_mse(truth + texture)
-    quantized = np.round(truth * 5) / 5
-    quantized = matched_mse(quantized)
-    shifted = truth + target_rmse
+    def white_noise_distortion(im, local_rng):
+        return match_to_rmse(im, im + local_rng.normal(0, 1, im.shape))
+
+    def blur_distortion(im, local_rng):
+        return match_to_rmse(im, gaussian_filter(im, 2.0))
+
+    def textured_noise_distortion(im, local_rng):
+        texture = gaussian_filter(local_rng.normal(0, 1, im.shape), 4.5)
+        return match_to_rmse(im, im + texture)
+
+    def quantization_distortion(im, local_rng):
+        return match_to_rmse(im, np.round(im * 5) / 5)
+
+    def gray_shift_distortion(im, local_rng):
+        return im + target_rmse
+
+    distortions = [
+        ("white noise", white_noise_distortion),
+        ("blur", blur_distortion),
+        ("textured noise", textured_noise_distortion),
+        ("quantization", quantization_distortion),
+        ("gray-level shift", gray_shift_distortion),
+    ]
+
+    def estimate_npw_dprime(distortion, seed, nsamples=800):
+        local_rng = np.random.default_rng(seed)
+        absent = np.empty((nsamples, n, n), dtype=np.float32)
+        present = np.empty((nsamples, n, n), dtype=np.float32)
+        for idx in range(nsamples):
+            bg = structured_background(local_rng)
+            im0 = np.clip(bg, 0.08, 0.92)
+            im1 = np.clip(bg + signal, 0.08, 0.92)
+            absent[idx] = distortion(im0, local_rng)
+            present[idx] = distortion(im1, local_rng)
+        template = present.mean(axis=0) - absent.mean(axis=0)
+        response0 = np.einsum("ijk,jk->i", absent, template)
+        response1 = np.einsum("ijk,jk->i", present, template)
+        pooled_var = 0.5 * (response0.var(ddof=1) + response1.var(ddof=1))
+        return float((response1.mean() - response0.mean()) / np.sqrt(pooled_var))
+
+    white = white_noise_distortion(truth, rng)
+    blurred = blur_distortion(truth, rng)
+    texture = textured_noise_distortion(truth, rng)
+    quantized = quantization_distortion(truth, rng)
+    shifted = gray_shift_distortion(truth, rng)
 
     panels = [
         ("(a) original + signal", truth, None),
@@ -430,15 +475,17 @@ def equal_mse_reconstructions():
             subtitle = label
         else:
             mse = np.mean((im - ref) ** 2)
-            signal_region = disk(n, 4.3, center=(54, 65))
-            background_ring = disk(n, 12, center=(54, 65)) & ~disk(n, 6, center=(54, 65))
             local_contrast = im[signal_region].mean() - im[background_ring].mean()
             ref_contrast = truth[signal_region].mean() - truth[background_ring].mean()
+            case_name = label.replace("(", "").split(")", 1)[1].strip()
+            distortion = next(item[1] for item in distortions if item[0] == case_name)
+            dprime_npw = estimate_npw_dprime(distortion, 50000 + len(METRICS.get("equal_mse", [])))
             METRICS.setdefault("equal_mse", []).append(
                 {
-                    "case": label.replace("(", "").split(")", 1)[1].strip(),
+                    "case": case_name,
                     "mse": mse,
                     "contrast_ratio": local_contrast / ref_contrast,
+                    "dprime_npw": dprime_npw,
                 }
             )
             subtitle = f"{label}\nMSE={mse:.4f}"
@@ -458,7 +505,7 @@ def write_metric_summary():
     lines = [
         r"\begin{table*}[htbp]",
         r"\centering",
-        r"\caption{\label{tab:metric-summary}Numerical summaries for the generated examples. CNR and MSE are held nearly constant within each block, while a task-relevant quantity changes.}",
+        r"\caption{\label{tab:metric-summary}Numerical summaries for the generated examples. CNR and MSE are held nearly constant within each block, while task-relevant quantities change. For the equal-MSE cases, SCR is the signal contrast ratio measured in the displayed image, and $d'_{\mathrm{NPW}}$ is estimated from simulated signal-present and signal-absent ensembles.}",
         r"\begin{tabular}{llll}",
         r"\toprule",
         r"Example & Scalar metric & Value & Task-relevant quantity \\",
@@ -475,8 +522,11 @@ def write_metric_summary():
     for row in mse_rows:
         lines.append(
             f"{row['case']} & MSE & {row['mse']:.4f} & "
-            + "signal contrast ratio="
+            + "SCR="
             + f"{row['contrast_ratio']:.2f}"
+            + r", $d'_{\mathrm{NPW}}="
+            + f"{row['dprime_npw']:.1f}"
+            + r"$"
             + r" \\"
         )
     lines.extend([r"\bottomrule", r"\end{tabular}", r"\end{table*}"])

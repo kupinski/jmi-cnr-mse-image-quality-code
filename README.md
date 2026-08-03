@@ -4,7 +4,7 @@ This repository contains the Python code used to generate the simulation figures
 
 > Matthew A. Kupinski, "The Limits of CNR and MSE in Medical Image Quality," submitted to the *Journal of Medical Imaging* special issue honoring Harrison H. Barrett.
 
-The script generates examples illustrating when contrast-to-noise ratio (CNR) and mean-squared error (MSE) do, and do not, track task-based image quality.
+The script generates examples illustrating when contrast-to-noise ratio (CNR) and mean-squared error (MSE) do, and do not, track task-based image quality, including the signal-contrast-ratio and NPW-detectability summaries used in the revised manuscript.
 
 ## Contents
 
